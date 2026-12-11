@@ -88,6 +88,18 @@ jobs:
                   continue
               t = str(d.get("titulo", ""))
               lf = str(d.get("linha_fina", ""))
+              # O portal recusa (HTTP 409) título ou fonte_link já publicados nas últimas 48 horas.
+              try:
+                  ult = json.load(open("ultimas.json", encoding="utf-8"))
+                  ult = ult.get("posts", ult.get("itens", ult)) if isinstance(ult, dict) else ult
+                  norm = lambda x: str(x or "").strip().lower().rstrip("/")
+                  if norm(t) in {norm(u.get("titulo")) for u in ult if isinstance(u, dict)}:
+                      erros.append(f"{a}: titulo igual a uma notícia das últimas 48 horas; escolha outra pauta")
+                  links = {norm(u.get("fonte_link")) for u in ult if isinstance(u, dict) and u.get("fonte_link")}
+                  if norm(d.get("fonte_link")) in links:
+                      erros.append(f"{a}: fonte_link já usado nas últimas 48 horas (o portal recusa); escolha outra pauta")
+              except Exception as e:
+                  print(f"(aviso: não consegui comparar com ultimas.json: {e})")
               if not 10 <= len(t) <= 90:
                   erros.append(f"{a}: titulo tem {len(t)} caracteres (permitido: 10 a 90)")
               tl = t.lower()
