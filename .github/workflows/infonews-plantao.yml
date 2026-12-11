@@ -1,4 +1,5 @@
 # Salvar no repositório do GitHub em: .github/workflows/infonews-plantao.yml
+# v3.5 (11/12/2026): validador confere a foto pedindo o mesmo formato que o portal pede (o portal recusava WebP) e o log mostra o link da foto.
 # v3.3 (15/10/2026): fotos reais do fato em fontes oficiais com licença livre (Agência Brasil, Senado, Câmara, gov.br, AEN-PR, prefeituras) + crédito obrigatório; Commons vira segunda opção.
 # v3 (07/10/2026): Google Trends BR como insumo de pauta + títulos no padrão Discover/Notícias + validador anti-clickbait
 #   + categoria Economia e rodízio ponderado das vagas gerais por valor publicitário (RPM)
@@ -171,6 +172,19 @@ jobs:
                           erros.append(f"{a}: imagem vertical ({w}x{h}); use foto horizontal")
                   except Exception as e:
                       erros.append(f"{a}: nao foi possivel baixar/abrir a imagem ({e}); confira o link direto do arquivo")
+              # O portal baixa a foto pedindo JPG, PNG ou WebP e julga pelo tipo que o servidor anuncia.
+              # Alguns servidores entregam WebP nesse caso, e o portal recusa (HTTP 415). Confere do mesmo jeito.
+              img = str(d.get("imagem_link", ""))
+              if img.startswith("https://"):
+                  try:
+                      import urllib.request
+                      req = urllib.request.Request(img, headers={"User-Agent": "INFONEWSBot/1.0 (+https://infonews.today; contato@infonews.today)", "Accept": "image/jpeg,image/png,image/webp"})
+                      with urllib.request.urlopen(req, timeout=30) as r:
+                          tipo = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                      if tipo not in ("image/jpeg", "image/png"):
+                          erros.append(f"{a}: o servidor entrega esta foto ao portal como '{tipo or 'sem tipo'}', e o portal só aceita JPG ou PNG; escolha outra foto")
+                  except Exception as e:
+                      erros.append(f"{a}: não foi possível baixar a foto como o portal baixa ({e}); escolha outra foto")
               lc = str(d.get("legenda_credito", ""))
               if lc and "Foto:" not in lc:
                   erros.append(f"{a}: legenda_credito precisa conter 'Foto: Autor/Veiculo (licenca)'")
@@ -508,7 +522,7 @@ jobs:
               -H "Authorization: Bearer $INFONEWS_PUBLISH_TOKEN" \
               -H "Content-Type: application/json" \
               --data-binary "@$f")
-            echo "$f -> HTTP $codigo"
+            echo "$f -> HTTP $codigo (foto: $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1],encoding="utf-8")).get("imagem_link",""))' "$f"))"
             cat resposta.json; echo
             [ "$codigo" = "200" ] && total=$((total+1))
             sleep 3
