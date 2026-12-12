@@ -1,4 +1,5 @@
 # Salvar no repositório do GitHub em: .github/workflows/infonews-plantao.yml
+# v3.6 (12/12/2026): o robô roda a conferência antes de enviar (notícia reprovada não vai) e troca foto de imagens.ebc.com.br pelo arquivo original.
 # v3.5 (11/12/2026): validador confere a foto pedindo o mesmo formato que o portal pede (o portal recusava WebP) e o log mostra o link da foto.
 # v3.3 (15/10/2026): fotos reais do fato em fontes oficiais com licença livre (Agência Brasil, Senado, Câmara, gov.br, AEN-PR, prefeituras) + crédito obrigatório; Commons vira segunda opção.
 # v3 (07/10/2026): Google Trends BR como insumo de pauta + títulos no padrão Discover/Notícias + validador anti-clickbait
@@ -69,6 +70,7 @@ jobs:
         run: pip install --quiet pillow
 
       - name: Preparar validador
+        id: val
         if: steps.cfg.outputs.pronto == 'sim'
         run: |
           cat > validar.py <<'PY'
@@ -117,6 +119,16 @@ jobs:
                   if not str(d.get(campo, "")).strip():
                       erros.append(f"{a}: campo {campo} vazio")
               img = str(d.get("imagem_link", ""))
+              # imagens.ebc.com.br é o serviço de redimensionar da EBC: entrega WebP ao portal, que recusa.
+              # Troca pelo arquivo original da Agência Brasil que vem dentro do link.
+              if img.startswith("https://imagens.ebc.com.br/") and "/https://" in img:
+                  orig = "https://" + img.split("/https://", 1)[1].split("?", 1)[0]
+                  d["imagem_link"] = orig
+                  json.dump(d, open(a, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+                  print(f"{a}: imagem_link trocado pelo arquivo original da Agência Brasil ({orig})")
+                  img = orig
+              elif img.startswith("https://imagens.ebc.com.br/"):
+                  erros.append(f"{a}: não use imagens.ebc.com.br (o portal recebe WebP); use o arquivo original em agenciabrasil.ebc.com.br")
               HOSTS_OK = ("upload.wikimedia.org", "agenciabrasil.ebc.com.br", "imagens.ebc.com.br", "www12.senado.leg.br",
                           "www.camara.leg.br", "agenciagov.ebc.com.br", "www.gov.br", "www.aen.pr.gov.br", "www.agenciasp.sp.gov.br",
                           "www.saopaulo.sp.gov.br", "www.riopreto.sp.gov.br", "www.fernandopolis.sp.gov.br", "www.ourinhos.sp.gov.br",
@@ -208,7 +220,11 @@ jobs:
                   print(" -", e)
           else:
               print("TUDO OK:", len(arquivos), "arquivo(s) válidos")
+          if erros:
+              raise SystemExit(1)
           PY
+          # Guarda a impressão digital do validador para conferir, antes do envio, que ele não foi alterado.
+          echo "hash=$(sha256sum validar.py | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Baixar assuntos em alta (Google Trends Brasil)
         if: steps.cfg.outputs.pronto == 'sim'
@@ -446,7 +462,8 @@ jobs:
                (termina em .jpg/.jpeg/.png; use a maior versão disponível). Fontes
                aceitas e o crédito de cada uma:
                - Agência Brasil / EBC (agenciabrasil.ebc.com.br): CC BY 3.0 BR. Crédito:
-                 "Foto: Nome do fotógrafo/Agência Brasil (CC BY 3.0)".
+                 "Foto: Nome do fotógrafo/Agência Brasil (CC BY 3.0)". Use o arquivo em
+                 agenciabrasil.ebc.com.br, nunca o link de imagens.ebc.com.br (o portal recusa).
                - Agência Senado (www12.senado.leg.br/noticias) e Agência Câmara
                  (camara.leg.br/noticias): "Foto: Nome/Agência Senado" ou "/Agência Câmara".
                - Agência Gov, Palácio do Planalto e ministérios (gov.br): "Foto: Nome/PR"
@@ -506,6 +523,26 @@ jobs:
             Por fim, escreva `saida/relatorio.md` com: vaga desta execução, notícia
             (título, categoria, tipo, foto), o que não foi conferido em fonte, pautas
             descartadas e por quê, cota em aberto (se houver) e os links das fontes.
+
+      - name: Conferir a notícia antes de enviar
+        if: always() && steps.cfg.outputs.pronto == 'sim'
+        env:
+          HASH_OK: ${{ steps.val.outputs.hash }}
+        run: |
+          # O próprio robô roda a conferência; notícia reprovada não é enviada (a vaga fica vazia, sem erro).
+          [ -f saida/1.json ] || { echo "Sem notícia nesta vaga."; exit 0; }
+          motivo=""
+          if [ -z "$HASH_OK" ] || [ "$(sha256sum validar.py | cut -d' ' -f1)" != "$HASH_OK" ]; then
+            motivo="o validador foi alterado durante a execução"
+          elif ! python3 validar.py > conferencia.txt 2>&1; then
+            motivo="a notícia não passou na conferência"
+          fi
+          cat conferencia.txt 2>/dev/null || true
+          if [ -n "$motivo" ]; then
+            echo "::warning::Notícia não enviada: $motivo"
+            mkdir -p reprovadas && mv saida/[0-9]*.json reprovadas/
+            { echo "## Notícia não enviada: $motivo"; cat conferencia.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Publicar no portal
         if: always() && steps.cfg.outputs.pronto == 'sim'
