@@ -1,4 +1,5 @@
 # Salvar no repositório do GitHub em: .github/workflows/infonews-plantao.yml
+# v3.7 (15/12/2026): acompanha histórias em andamento (seção 1b do prompt).
 # v3.6 (12/12/2026): o robô roda a conferência antes de enviar (notícia reprovada não vai) e troca foto de imagens.ebc.com.br pelo arquivo original.
 # v3.5 (11/12/2026): validador confere a foto pedindo o mesmo formato que o portal pede (o portal recusava WebP) e o log mostra o link da foto.
 # v3.3 (15/10/2026): fotos reais do fato em fontes oficiais com licença livre (Agência Brasil, Senado, Câmara, gov.br, AEN-PR, prefeituras) + crédito obrigatório; Commons vira segunda opção.
@@ -298,6 +299,29 @@ jobs:
               escreva sobre um assunto em alta sem fonte oficial ou de agência; assunto
               em alta de fofoca, celebridade sem fato público ou tragédia com pessoa
               identificada fica de fora.
+
+            ## 1b. Histórias em andamento (acompanhar até o fim)
+            - Em `ultimas.json`, marque como HISTÓRIA EM ANDAMENTO todo assunto das últimas
+              48 horas que ainda está se desenrolando: incêndio, desastre, enchente, resgate ou
+              busca, cúpula ou reunião internacional de mais de um dia, votação no Congresso ou
+              no STF, greve, apagão, evento climático extremo, operação em curso.
+            - Em toda vaga GERAL, ANTES do rodízio de categorias, confira essas histórias: abra
+              a fonte (Agência Brasil, Agência Gov, CNN Brasil, Agência Senado/Câmara) e procure
+              fato novo publicado DEPOIS da última notícia do portal sobre o assunto (compare com
+              publicado_em). Fato novo é desfecho, número novo, decisão, acordo, encerramento,
+              fogo controlado, vítimas confirmadas oficialmente, nova reunião. Se houver, a vaga
+              é dessa atualização, na mesma categoria da história, mesmo que passe da cota.
+            - A atualização é uma notícia nova: título novo que diga o fato novo (nunca repita o
+              título anterior), fonte_link diferente dos já usados em 48 horas, foto diferente,
+              primeiro parágrafo com o fato novo e a data, e um parágrafo curto lembrando o que
+              já tinha acontecido.
+            - Limites: no máximo 1 atualização da mesma história a cada 3 horas e no máximo 2
+              atualizações de histórias em andamento a cada 3 horas no total, para o rodízio
+              seguir. A história deixa de estar em andamento quando o portal publicar o desfecho
+              (fogo extinto, cúpula encerrada, votação concluída) ou 48 horas sem fato novo.
+            - Na vaga 21:00 (conferência), confira também se alguma história em andamento ficou
+              sem o desfecho publicado; se o desfecho já tiver fonte, publique-o.
+            - Registre no relatório quais histórias em andamento você conferiu e o que achou.
 
             ## 2. Vaga, categoria e formato
             - Categorias válidas: Brasil, Mundo, Polícia, Política, Tecnologia,
