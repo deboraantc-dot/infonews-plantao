@@ -1,4 +1,5 @@
 # Salvar no repositório do GitHub em: .github/workflows/infonews-plantao.yml
+# v3.8 (16/12/2026): busca e publicação tentam de novo quando o banco do portal demora (erro 5xx ou sem resposta).
 # v3.7 (15/12/2026): acompanha histórias em andamento (seção 1b do prompt).
 # v3.6 (12/12/2026): o robô roda a conferência antes de enviar (notícia reprovada não vai) e troca foto de imagens.ebc.com.br pelo arquivo original.
 # v3.5 (11/12/2026): validador confere a foto pedindo o mesmo formato que o portal pede (o portal recusava WebP) e o log mostra o link da foto.
@@ -61,7 +62,9 @@ jobs:
           INFONEWS_PUBLISH_TOKEN: ${{ secrets.INFONEWS_PUBLISH_TOKEN }}
         run: |
           mkdir -p saida
-          curl -sS --fail "$INFONEWS_API_URL/ultimas-publicadas" \
+          # v3.8: o banco do portal às vezes demora; tenta de novo até 4 vezes antes de desistir.
+          curl -sS --fail --max-time 60 --retry 4 --retry-delay 30 --retry-all-errors \
+            "$INFONEWS_API_URL/ultimas-publicadas" \
             -H "Authorization: Bearer $INFONEWS_PUBLISH_TOKEN" \
             -o ultimas.json
           echo "Posts recentes carregados: $(wc -c < ultimas.json) bytes"
@@ -578,11 +581,25 @@ jobs:
           total=0
           for f in saida/1.json saida/2.json saida/3.json saida/4.json; do
             [ -f "$f" ] || continue
-            codigo=$(curl -sS -o resposta.json -w '%{http_code}' \
-              -X POST "$INFONEWS_API_URL/publicar-noticia" \
-              -H "Authorization: Bearer $INFONEWS_PUBLISH_TOKEN" \
-              -H "Content-Type: application/json" \
-              --data-binary "@$f")
+            # Erro do servidor (5xx) ou sem resposta: espera 45 s e tenta de novo, até 3 vezes.
+            # Se uma tentativa anterior chegou a publicar e a resposta se perdeu, o portal
+            # responde 409 (título repetido) e isso conta como publicada.
+            for tentativa in 1 2 3; do
+              codigo=$(curl -sS --max-time 180 -o resposta.json -w '%{http_code}' \
+                -X POST "$INFONEWS_API_URL/publicar-noticia" \
+                -H "Authorization: Bearer $INFONEWS_PUBLISH_TOKEN" \
+                -H "Content-Type: application/json" \
+                --data-binary "@$f" || true)
+              [ -f resposta.json ] || echo '{}' > resposta.json
+              if [ "$tentativa" -gt 1 ] && [ "$codigo" = "409" ] && grep -q 'mesmo título' resposta.json; then
+                echo "Tentativa $tentativa: a notícia já tinha entrado na tentativa anterior."
+                codigo=200
+              fi
+              case "$codigo" in 5??|000) ;; *) break ;; esac
+              [ "$tentativa" -lt 3 ] || break
+              echo "$f -> HTTP $codigo na tentativa $tentativa; nova tentativa em 45 s"; cat resposta.json; echo
+              sleep 45
+            done
             echo "$f -> HTTP $codigo (foto: $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1],encoding="utf-8")).get("imagem_link",""))' "$f"))"
             cat resposta.json; echo
             [ "$codigo" = "200" ] && total=$((total+1))
