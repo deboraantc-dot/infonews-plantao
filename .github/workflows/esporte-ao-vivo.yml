@@ -1,4 +1,5 @@
 # Salvar no repositório do GitHub em: .github/workflows/esporte-ao-vivo.yml
+# v1.3 (30/12/2026): fotos oficiais baixadas com Referer (Agência Brasil passou a exigir) + links do Commons sem '?utm_...'.
 # v1.2 (16/12/2026): busca e publicação tentam de novo quando o banco do portal demora (erro 5xx ou sem resposta).
 # v1.1 (15/10/2026): fotos reais em fontes oficiais com licença livre + crédito obrigatório.
 # Faixa "Esporte ao vivo" (14/10/2026): resultados e fatos de esporte quase em tempo real,
@@ -176,6 +177,11 @@ jobs:
               elif img and host == "upload.wikimedia.org":
                   try:
                       import urllib.request, urllib.parse
+                      if "?" in img:
+                          img = img.split("?", 1)[0]
+                          d["imagem_link"] = img
+                          json.dump(d, open(a, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+                          print(f"{a}: imagem_link limpo (parametros '?...' removidos)")
                       nome = urllib.parse.unquote(img.rsplit("/", 1)[-1])
                       if "/thumb/" in img:
                           nome = urllib.parse.unquote(img.split("/thumb/", 1)[1].split("/")[2])
@@ -205,7 +211,8 @@ jobs:
                   # Foto de agencia oficial: baixa e confere formato e tamanho de verdade.
                   try:
                       import urllib.request, struct, io
-                      req = urllib.request.Request(img, headers={"User-Agent": "Mozilla/5.0 InfoNewsBot/1.0 (contato@infonews.today)"})
+                      ref = "https://" + img.split("/")[2] + "/"
+                      req = urllib.request.Request(img, headers={"User-Agent": "Mozilla/5.0 InfoNewsBot/1.0 (contato@infonews.today)", "Referer": ref})
                       raw = urllib.request.urlopen(req, timeout=30).read(6_000_000)
                       from PIL import Image
                       im = Image.open(io.BytesIO(raw))
@@ -310,7 +317,9 @@ jobs:
                (termina em .jpg/.jpeg/.png; use a maior versão disponível). Fontes
                aceitas e o crédito de cada uma:
                - Agência Brasil / EBC (agenciabrasil.ebc.com.br): CC BY 3.0 BR. Crédito:
-                 "Foto: Nome do fotógrafo/Agência Brasil (CC BY 3.0)".
+                 "Foto: Nome do fotógrafo/Agência Brasil (CC BY 3.0)". Baixe a foto com
+                 `curl -sS -L -o foto.jpg -H "Referer: https://agenciabrasil.ebc.com.br/" -A "Mozilla/5.0" "<link>"`
+                 (o servidor exige Referer; sem ele responde 403).
                - Agência Senado (www12.senado.leg.br/noticias) e Agência Câmara
                  (camara.leg.br/noticias): "Foto: Nome/Agência Senado" ou "/Agência Câmara".
                - Agência Gov, Palácio do Planalto e ministérios (gov.br): "Foto: Nome/PR"
