@@ -1,4 +1,5 @@
 # Salvar no repositório do GitHub em: .github/workflows/infonews-plantao.yml
+# v3.9 (30/12/2026): fotos da Agência Brasil baixadas com Referer (o site passou a exigir) + links do Commons sem '?utm_...' (o validador limpa).
 # v3.8 (16/12/2026): busca e publicação tentam de novo quando o banco do portal demora (erro 5xx ou sem resposta).
 # v3.7 (15/12/2026): acompanha histórias em andamento (seção 1b do prompt).
 # v3.6 (12/12/2026): o robô roda a conferência antes de enviar (notícia reprovada não vai) e troca foto de imagens.ebc.com.br pelo arquivo original.
@@ -146,6 +147,11 @@ jobs:
               elif img and host == "upload.wikimedia.org":
                   try:
                       import urllib.request, urllib.parse
+                      if "?" in img:
+                          img = img.split("?", 1)[0]
+                          d["imagem_link"] = img
+                          json.dump(d, open(a, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+                          print(f"{a}: imagem_link limpo (parametros '?...' removidos)")
                       nome = urllib.parse.unquote(img.rsplit("/", 1)[-1])
                       if "/thumb/" in img:
                           nome = urllib.parse.unquote(img.split("/thumb/", 1)[1].split("/")[2])
@@ -175,7 +181,9 @@ jobs:
                   # Foto de agencia oficial: baixa e confere formato e tamanho de verdade.
                   try:
                       import urllib.request, struct, io
-                      req = urllib.request.Request(img, headers={"User-Agent": "Mozilla/5.0 InfoNewsBot/1.0 (contato@infonews.today)"})
+                      # Agencia Brasil (e outros) exigem Referer da propria origem para entregar o arquivo.
+                      ref = "https://" + img.split("/")[2] + "/"
+                      req = urllib.request.Request(img, headers={"User-Agent": "Mozilla/5.0 InfoNewsBot/1.0 (contato@infonews.today)", "Referer": ref})
                       raw = urllib.request.urlopen(req, timeout=30).read(6_000_000)
                       from PIL import Image
                       im = Image.open(io.BytesIO(raw))
@@ -194,7 +202,7 @@ jobs:
               if img.startswith("https://"):
                   try:
                       import urllib.request
-                      req = urllib.request.Request(img, headers={"User-Agent": "INFONEWSBot/1.0 (+https://infonews.today; contato@infonews.today)", "Accept": "image/jpeg,image/png,image/webp"})
+                      req = urllib.request.Request(img, headers={"User-Agent": "INFONEWSBot/1.0 (+https://infonews.today; contato@infonews.today)", "Accept": "image/jpeg,image/png,image/webp", "Referer": "https://" + img.split("/")[2] + "/"})
                       with urllib.request.urlopen(req, timeout=30) as r:
                           tipo = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                       if tipo not in ("image/jpeg", "image/png"):
@@ -491,6 +499,11 @@ jobs:
                - Agência Brasil / EBC (agenciabrasil.ebc.com.br): CC BY 3.0 BR. Crédito:
                  "Foto: Nome do fotógrafo/Agência Brasil (CC BY 3.0)". Use o arquivo em
                  agenciabrasil.ebc.com.br, nunca o link de imagens.ebc.com.br (o portal recusa).
+                 O servidor da Agência Brasil exige o cabeçalho Referer para entregar a
+                 foto (sem ele responde 403 "Referência Negada"). Baixe SEMPRE assim:
+                 `curl -sS -L -o foto.jpg -H "Referer: https://agenciabrasil.ebc.com.br/" -A "Mozilla/5.0" "<link do arquivo>"`.
+                 Isso não é contornar bloqueio: é o pedido normal de um navegador. Use o
+                 mesmo Referer (a origem do site) para fotos de outros órgãos oficiais.
                - Agência Senado (www12.senado.leg.br/noticias) e Agência Câmara
                  (camara.leg.br/noticias): "Foto: Nome/Agência Senado" ou "/Agência Câmara".
                - Agência Gov, Palácio do Planalto e ministérios (gov.br): "Foto: Nome/PR"
@@ -508,8 +521,10 @@ jobs:
             2) Wikimedia Commons, para foto do tema quando a fonte oficial não tiver foto
                própria do fato. Busque com:
                `curl -s "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=50&gsrsearch=<TERMO>%20filetype:bitmap&prop=imageinfo&iiprop=extmetadata|url|size&iiurlwidth=640"`
-               Em imagem_link use o endereço ORIGINAL em upload.wikimedia.org (campo url);
-               o validador troca pela versão de 1600 px. Legenda: "Descrição (foto de
+               Em imagem_link use o endereço ORIGINAL em upload.wikimedia.org (campo url),
+               SEM nada depois de "?" (nunca "?utm_source=..."); o validador troca pela
+               versão de 1600 px. Se a API do Commons responder "muito ocupada", espere
+               20 segundos e tente de novo até 3 vezes antes de desistir. Legenda: "Descrição (foto de
                arquivo, ANO). Foto: Autor (licença), via Wikimedia Commons".
             - Critérios para qualquer foto: horizontal (16:9 ou 3:2; nunca quadrada ou
               vertical), largura mínima de 1200 px (ideal 1600), JPG ou PNG, licença livre
