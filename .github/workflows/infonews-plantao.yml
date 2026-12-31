@@ -1,4 +1,5 @@
 # Salvar no repositório do GitHub em: .github/workflows/infonews-plantao.yml
+# v3.10 (31/12/2026): o robô reduz a foto para 1600 px e envia a foto pronta ao portal (o serviço que reduzia as fotos não consegue mais abrir as da Agência Brasil).
 # v3.9 (30/12/2026): fotos da Agência Brasil baixadas com Referer (o site passou a exigir) + links do Commons sem '?utm_...' (o validador limpa).
 # v3.8 (16/12/2026): busca e publicação tentam de novo quando o banco do portal demora (erro 5xx ou sem resposta).
 # v3.7 (15/12/2026): acompanha histórias em andamento (seção 1b do prompt).
@@ -79,8 +80,11 @@ jobs:
         if: steps.cfg.outputs.pronto == 'sim'
         run: |
           cat > validar.py <<'PY'
-          import glob, json
+          import glob, json, os
 
+          FOTO = "foto-portal.jpg"  # versão reduzida que vai para o portal
+          if os.path.exists(FOTO):
+              os.remove(FOTO)
           CATS = {"Brasil", "Mundo", "Polícia", "Política", "Tecnologia", "Curiosidades", "Clima", "Esporte", "Eletromobilidade", "Energia Solar", "Economia", "São José do Rio Preto", "Norte Pioneiro"}
           erros = []
           arquivos = sorted(glob.glob("saida/1.json"))
@@ -196,19 +200,43 @@ jobs:
                           erros.append(f"{a}: imagem vertical ({w}x{h}); use foto horizontal")
                   except Exception as e:
                       erros.append(f"{a}: nao foi possivel baixar/abrir a imagem ({e}); confira o link direto do arquivo")
-              # O portal baixa a foto pedindo JPG, PNG ou WebP e julga pelo tipo que o servidor anuncia.
-              # Alguns servidores entregam WebP nesse caso, e o portal recusa (HTTP 415). Confere do mesmo jeito.
+              # Baixa a foto (só JPG ou PNG) e prepara a versão que vai para o portal: até 1600 px de largura, em JPG.
+              # A foto reduzida segue junto com a notícia, e o portal não precisa abrir a original, que pode ser grande demais.
               img = str(d.get("imagem_link", ""))
               if img.startswith("https://"):
                   try:
-                      import urllib.request
+                      import io, urllib.request
+                      from PIL import Image, ImageOps
                       req = urllib.request.Request(img, headers={"User-Agent": "INFONEWSBot/1.0 (+https://infonews.today; contato@infonews.today)", "Accept": "image/jpeg,image/png,image/webp", "Referer": "https://" + img.split("/")[2] + "/"})
-                      with urllib.request.urlopen(req, timeout=30) as r:
+                      LIMITE = 40_000_000
+                      with urllib.request.urlopen(req, timeout=60) as r:
                           tipo = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                          raw = r.read(LIMITE + 1)
                       if tipo not in ("image/jpeg", "image/png"):
                           erros.append(f"{a}: o servidor entrega esta foto ao portal como '{tipo or 'sem tipo'}', e o portal só aceita JPG ou PNG; escolha outra foto")
+                      elif len(raw) > LIMITE:
+                          erros.append(f"{a}: a foto tem mais de 40 MB; escolha outra foto")
+                      else:
+                          im = Image.open(io.BytesIO(raw))
+                          w0, h0 = im.size
+                          im.draft("RGB", (1600, 1600))  # abre JPG grande já reduzido, sem gastar memória
+                          im = ImageOps.exif_transpose(im)
+                          if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+                              im = im.convert("RGBA")
+                              fundo = Image.new("RGBA", im.size, (5, 7, 13, 255))  # fundo escuro do portal
+                              im = Image.alpha_composite(fundo, im)
+                          im = im.convert("RGB")
+                          if im.width > 1600:
+                              im = im.resize((1600, round(im.height * 1600 / im.width)), Image.LANCZOS)
+                          if im.width < 1200:
+                              erros.append(f"{a}: imagem tem {im.width} px de largura (minimo 1200); escolha outra foto")
+                          elif im.height > im.width:
+                              erros.append(f"{a}: imagem vertical ({im.width}x{im.height}); use foto horizontal")
+                          else:
+                              im.save(FOTO, "JPEG", quality=88, optimize=True)
+                              print(f"{a}: foto pronta para o portal ({w0}x{h0} -> {im.width}x{im.height}, {os.path.getsize(FOTO) // 1024} KB)")
                   except Exception as e:
-                      erros.append(f"{a}: não foi possível baixar a foto como o portal baixa ({e}); escolha outra foto")
+                      erros.append(f"{a}: não foi possível baixar ou reduzir a foto ({e}); escolha outra foto")
               lc = str(d.get("legenda_credito", ""))
               if lc and "Foto:" not in lc:
                   erros.append(f"{a}: legenda_credito precisa conter 'Foto: Autor/Veiculo (licenca)'")
@@ -596,6 +624,14 @@ jobs:
           total=0
           for f in saida/1.json saida/2.json saida/3.json saida/4.json; do
             [ -f "$f" ] || continue
+            # v3.10: junta à notícia a foto já reduzida pela conferência (campo imagem_base64).
+            python3 - "$f" <<'PY'
+          import base64, json, os, sys
+          d = json.load(open(sys.argv[1], encoding="utf-8"))
+          if os.path.exists("foto-portal.jpg"):
+              d["imagem_base64"] = base64.b64encode(open("foto-portal.jpg", "rb").read()).decode()
+          json.dump(d, open("envio.json", "w", encoding="utf-8"), ensure_ascii=False)
+          PY
             # Erro do servidor (5xx) ou sem resposta: espera 45 s e tenta de novo, até 3 vezes.
             # Se uma tentativa anterior chegou a publicar e a resposta se perdeu, o portal
             # responde 409 (título repetido) e isso conta como publicada.
@@ -604,7 +640,7 @@ jobs:
                 -X POST "$INFONEWS_API_URL/publicar-noticia" \
                 -H "Authorization: Bearer $INFONEWS_PUBLISH_TOKEN" \
                 -H "Content-Type: application/json" \
-                --data-binary "@$f" || true)
+                --data-binary "@envio.json" || true)
               [ -f resposta.json ] || echo '{}' > resposta.json
               if [ "$tentativa" -gt 1 ] && [ "$codigo" = "409" ] && grep -q 'mesmo título' resposta.json; then
                 echo "Tentativa $tentativa: a notícia já tinha entrado na tentativa anterior."
